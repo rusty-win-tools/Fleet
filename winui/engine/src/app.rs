@@ -357,7 +357,7 @@ impl Engine {
                 .truncate(false)
                 .open(dir.join("workspace.lock"))?;
             lock.try_lock()
-                .context("Another Fleet preview has this workspace open")?;
+                .context("Another Fleet window has this workspace open")?;
             self.lock = Some(lock);
         }
         self.run(&dir.join("workspace.json"), request)
