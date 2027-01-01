@@ -26,6 +26,7 @@ public sealed partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
         AutomationProperties.SetName(choice, "Active trusted repository");
+        ToolTipService.SetToolTip(choice, folder.Path);
         choice.SelectionChanged += async (_, _) =>
         {
             if (choice.SelectedItem is not string value || value == selected) return;
@@ -53,12 +54,6 @@ public sealed partial class MainWindow
         var oid = snapshot.GetProperty("oid").ToString();
         var local = snapshot.GetProperty("branches");
         var clean = snapshot.GetProperty("count").GetInt32() == 0 && oid != "(initial)";
-        branches.Children.Add(Card(new StackPanel { Spacing = 6, Children =
-        {
-            Heading($"Checked out   ·   {current}"), Note(oid),
-            Caption(clean ? "Fleet checks HEAD and the working tree again before switching." :
-                "Start from a clean, committed worktree. Save or stash local changes outside Fleet and refresh.")
-        }}));
         var name = new TextBox { PlaceholderText = "New topic branch", Text = branchNames.GetValueOrDefault(path, ""), MaxLength = 220 };
         AutomationProperties.SetName(name, "New local topic branch name");
         name.TextChanged += (_, _) =>
@@ -68,12 +63,22 @@ public sealed partial class MainWindow
         };
         var create = ActionButton("Create and switch…", () => SwitchAsync(path, current, oid, name.Text, true), true);
         create.IsEnabled = clean;
-        branches.Children.Add(Row(new FontIcon { Glyph = "\uE710" }, name, create));
-        branches.Children.Add(Heading($"Local branches   ·   {local.GetArrayLength()}"));
+        var head = Heading(current);
+        head.TextWrapping = TextWrapping.Wrap;
+        branches.Children.Add(Card(Stack(Row(RustyUi.Badge("Checked out"), head, new Grid()), Note(oid),
+            Hint(clean ? "Fleet checks HEAD and the working tree again before switching." :
+                "Start from a clean, committed worktree. Save or stash local changes outside Fleet and refresh."),
+            Row(new FontIcon { Glyph = "\uE710", FontSize = 15 }, name, create))));
         var filterBox = new TextBox { PlaceholderText = "Filter branch, upstream or last commit" };
         AutomationProperties.SetName(filterBox, "Filter local branches");
-        var list = new ListView { MaxHeight = 375, SelectionMode = ListViewSelectionMode.None };
+        var count = Caption("");
+        var list = new ListView { MaxHeight = 490, SelectionMode = ListViewSelectionMode.None };
         AutomationProperties.SetName(list, "Local branches by last commit");
+        Grid BranchRow(FrameworkElement branch, FrameworkElement tip, FrameworkElement action) =>
+            RustyUi.Cells((branch, 2), (tip, 2.4), (action, 1));
+        var columns = TableHead(BranchRow(RustyUi.Cell("Branch / upstream", muted: true),
+            RustyUi.Cell("Last commit", muted: true), RustyUi.Cell("Checkout", muted: true)));
+        var empty = Hint("");
         void Filter()
         {
             list.Items.Clear();
@@ -86,19 +91,18 @@ public sealed partial class MainWindow
                 var change = ActionButton(target == current ? "Current" : "Switch…", () => SwitchAsync(path, current, oid, target, false));
                 change.IsEnabled = target != current && clean;
                 AutomationProperties.SetName(change, target == current ? "Current branch" : $"Switch to {target}");
-                var title = new StackPanel { Spacing = 3, Children = { Label(target), Caption(tip) } };
-                if (upstream.Length > 0) title.Children.Add(Caption($"Tracks {upstream}"));
-                list.Items.Add(new ListViewItem
-                {
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    Content = Row(new FontIcon { Glyph = target == current ? "\uE73E" : "\uE8AB", FontSize = 14 }, title, change)
-                });
+                var title = Detail(target, upstream.Length > 0 ? $"Tracks {upstream}" : "No upstream");
+                list.Items.Add(Entry(BranchRow(title, RustyUi.Cell(tip), change), $"{target}\n{upstream}\n{tip}"));
             }
+            count.Text = $"{list.Items.Count:N0} of {local.GetArrayLength():N0}";
+            columns.Visibility = list.Visibility = ShowIf(list.Items.Count != 0);
+            empty.Visibility = ShowIf(list.Items.Count == 0);
+            empty.Text = local.GetArrayLength() == 0 ? "No local branches found." :
+                "No matching branches. Try another branch, upstream or commit.";
         }
         filterBox.TextChanged += (_, _) => Filter();
         Filter();
-        branches.Children.Add(filterBox);
-        branches.Children.Add(list);
+        branches.Children.Add(Stack(Row(Heading("Local branches"), filterBox, count), columns, list, empty));
     }
 
     private Task SwitchAsync(string path, string current, string oid, string branch, bool create) =>
@@ -140,7 +144,7 @@ public sealed partial class MainWindow
         var tag = new TextBox { Header = "Unused version", PlaceholderText = "v1.2.3", MaxLength = 80, Text = draft.Tag };
         var title = new TextBox { Header = "Title", MaxLength = 200, Text = draft.Title };
         var notes = new TextBox { Header = "Release notes", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
-            MinHeight = 100, MaxHeight = 240, MaxLength = 8000, Text = draft.Notes };
+            MinHeight = 146, MaxHeight = 320, MaxLength = 8000, Text = draft.Notes };
         Draft Edits() => new(draft.Slug, draft.Oid, tag.Text, title.Text, notes.Text);
         void Track(object sender, TextChangedEventArgs e)
         {
@@ -180,10 +184,10 @@ public sealed partial class MainWindow
         var editor = new StackPanel { Spacing = 8, Children =
         {
             Note($"{draft.Slug}   ·   {draft.Oid}"),
-            Caption(changed ? "Checkout or origin changed. Save your text elsewhere and discard this draft to start a new one." :
+            Hint(changed ? "Checkout or origin changed. Save your text elsewhere and discard this draft to start a new one." :
                 !complete ? "Refresh GitHub successfully before creating a draft." :
                 clean ? "Unsent text stays in memory until you close Fleet." : "Drafts require a clean, committed revision."),
-            tag, title, notes, Line(submit, discard)
+            RustyUi.Pair(tag, title, 560, .52), notes, RustyUi.Toolbar(submit, discard)
         }};
         github.Children.Add(new Expander { Header = "Prepare a release draft", Content = editor,
             HorizontalAlignment = HorizontalAlignment.Stretch, IsExpanded = releaseDrafts.ContainsKey(path) });

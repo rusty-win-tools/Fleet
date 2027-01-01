@@ -14,7 +14,7 @@ public sealed partial class MainWindow
     private readonly DispatcherTimer localRefresh = new();
     private readonly ComboBox slots = new();
     private readonly ComboBox minutes = new();
-    private readonly TextBlock refreshStatus = Caption("");
+    private readonly TextBlock refreshStatus = Hint("");
     private int savedDepth = 2, savedSlots = 3, savedMinutes;
     private bool SettingsDirty => loaded && (depth.SelectedIndex != savedDepth || slots.SelectedIndex != savedSlots - 1 ||
         minutes.SelectedIndex != savedMinutes);
@@ -25,15 +25,21 @@ public sealed partial class MainWindow
         for (int n = 0; n <= 120; n++) minutes.Items.Add(n == 0 ? "Off" : n == 1 ? "1 minute" : $"{n} minutes");
         AutomationProperties.SetName(slots, "Maximum simultaneous repositories");
         AutomationProperties.SetName(minutes, "Local refresh interval");
+        static Border Setting(string title, string explanation, ComboBox editor)
+        {
+            editor.HorizontalAlignment = HorizontalAlignment.Stretch;
+            return Card(Stack(Heading(title), editor, Hint(explanation)));
+        }
         var editor = new StackPanel { Spacing = 12, Children =
         {
-            Heading("Folders and jobs"),
-            Card(Row(new FontIcon { Glyph = "\uE8B7" }, Note("Search levels under folders you add. Zero checks just the selected folders."), depth)),
-            Card(Row(new FontIcon { Glyph = "\uE943" }, Note("Concurrent repositories. Tasks in one folder always run in order."), slots)),
-            Heading("Local refresh"),
-            Card(Row(new FontIcon { Glyph = "\uE72C" }, Note("Check trusted worktrees while Fleet is open. No fetch, pull, GitHub check or build."), minutes)),
+            RustyUi.Tiles(new[]
+            {
+                Setting("Discovery depth", "Search levels under folders you add. Zero checks just the selected folders.", depth),
+                Setting("Concurrent jobs", "Choose how many repositories can run at once. Tasks in one folder always run in order.", slots),
+                Setting("Local refresh", "Check trusted worktrees while Fleet is open. No fetch, pull, GitHub check or build.", minutes)
+            }, 215, 3),
             refreshStatus,
-            Line(ActionButton("Save options", () => RunAsync("Saving options…", SaveSettingsAsync), true),
+            RustyUi.Toolbar(ActionButton("Save options", () => RunAsync("Saving options…", SaveSettingsAsync), true),
                 ActionButton("Restore saved", () =>
                 {
                     depth.SelectedIndex = savedDepth;
@@ -122,20 +128,19 @@ public sealed partial class MainWindow
         if (!checkGitHub && !stopping) await RefreshAsync(tasks.Select(t => t.path).ToArray());
     }
 
-    private void ShowBuildPlan()
+    private Border BuildPlanPanel()
     {
-        builds.Children.Add(Heading($"Build plan   ·   {buildPlan.Count}"));
         if (buildPlan.Count == 0)
-        {
-            builds.Children.Add(Caption("Add tasks across trusted repositories, then review them together."));
-            return;
-        }
-        builds.Children.Add(Line(ActionButton("Review plan…", () => RunAsync("Review builds", () => ReviewBuildsAsync(buildPlan.ToArray())), true),
+            return RustyUi.Empty("\uE943", "Build plan is empty",
+                "Use Add to plan on tasks across trusted repositories, then review and run them together.");
+        var tools = RustyUi.Toolbar(ActionButton("Review plan…", () => RunAsync("Review builds", () => ReviewBuildsAsync(buildPlan.ToArray())), true),
             ActionButton("Clear plan", () =>
             {
                 if (!working) { buildPlan.Clear(); RenderSelection(); }
                 return Task.CompletedTask;
-            })));
+            }));
+        var planned = new ListView { SelectionMode = ListViewSelectionMode.None, MaxHeight = 400 };
+        AutomationProperties.SetName(planned, "Planned tasks in run order");
         foreach (var item in buildPlan)
         {
             var remove = ActionButton("Remove", () =>
@@ -143,9 +148,13 @@ public sealed partial class MainWindow
                 if (!working) { buildPlan.Remove(item); RenderSelection(); }
                 return Task.CompletedTask;
             });
-            builds.Children.Add(Row(new FontIcon { Glyph = "\uE943", FontSize = 16 },
-                Note($"{item.task}\n{item.path}  ·  {item.oid}"), remove));
+            AutomationProperties.SetName(remove, $"Remove {item.task} in {item.path} from build plan");
+            var details = Detail($"{Path.GetFileName(item.path)}  ·  {item.task}", item.path);
+            details.Children.Add(RustyUi.Cell(item.oid ?? "", muted: true));
+            planned.Items.Add(Entry(Row(new FontIcon { Glyph = "\uE943", FontSize = 15 }, details, remove),
+                $"{item.task}\n{item.path}\nHEAD: {item.oid}"));
         }
+        return Card(Stack(Row(Heading("Build plan"), new Grid(), RustyUi.Badge($"{buildPlan.Count:N0} tasks")), tools, planned));
     }
 
     private async Task ReviewBuildsAsync(FleetTask[] tasks)
@@ -212,7 +221,7 @@ public sealed partial class MainWindow
                             if (list.SelectedIndex < 0) { Notify("Choose a queued job first."); return; }
                             await CallAsync(new { op = "cancel", job = pending[list.SelectedIndex].GetProperty("job").GetUInt64() });
                         });
-                        queue.Children.Add(Line(Heading("Queued"), remove));
+                        queue.Children.Add(RustyUi.Toolbar(Heading($"Queued  ·  {pending.Length:N0}"), remove));
                         queue.Children.Add(list);
                     }
                 }
@@ -240,10 +249,11 @@ public sealed partial class MainWindow
         var action = details.GetProperty("task").GetString() ?? details.GetProperty("op").ToString();
         var cancel = ActionButton("Cancel", async () => await CallAsync(new { op = "cancel", job = id }));
         cancel.IsEnabled = action != "fetch";
-        var timer = Caption("");
+        var timer = RustyUi.Cell("", numeric: true, muted: true);
+        timer.MinWidth = 54;
         timer.VerticalAlignment = VerticalAlignment.Center;
         queue.Children.Add(Row(new FontIcon { Glyph = "\uE768", FontSize = 14 },
-            Note($"{action}   ·   {details.GetProperty("path")}"), Line(timer, cancel)));
+            Note($"{action}   ·   {details.GetProperty("path")}"), RustyUi.Toolbar(timer, cancel)));
         return timer;
     }
 
